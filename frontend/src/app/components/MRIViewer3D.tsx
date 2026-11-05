@@ -11,9 +11,10 @@ interface MRIViewer3DProps {
 }
 
 // Start value of the heatmap threshold, also shown as the recommended value.
-// 10% is our choice for now (Boris found the old fixed 25% too restrictive);
-// to be confirmed with Boris (bug_action_items.md Sl. No 30).
-const DEFAULT_HEATMAP_THRESHOLD = 0.1;
+// 0 (nothing hidden), as Michel recommended: no dedicated testing on how much
+// low-level noise is safe to cut. The clinician raises it with the slider.
+// Final clinical decision with Boris (bug_action_items.md Sl. No 30).
+const DEFAULT_HEATMAP_THRESHOLD = 0;
 
 export function MRIViewer3D({
   mriUrl,
