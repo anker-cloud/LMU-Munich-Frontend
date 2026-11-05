@@ -41,6 +41,7 @@ export const api = {
    *   - tabular: JSON string with { SEX, AGE, EDUCATION, CDR, MMSE, APGEN1, APGEN2 }
    *   - t1w_file: File (MRI scan)
    *   - explain: "true" | "false"
+   *   - job_id: optional, to follow the run with getProgress
    * Returns: Same structure as prediction object above
    */
   registerAndPredict: async (patientData: {
@@ -51,7 +52,7 @@ export const api = {
     MMSE: string;
     APGEN1: string;
     APGEN2: string;
-  }, file: File) => {
+  }, file: File, jobId?: string) => {
     const formData = new FormData();
 
     // Only include fields the user actually filled in.
@@ -75,6 +76,7 @@ export const api = {
     }
     formData.append('t1w_file', file);
     formData.append('explain', 'true');
+    if (jobId) formData.append('job_id', jobId);
 
     const response = await axios.post(`${BASE_URL}/patient/register-and-predict`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -89,19 +91,36 @@ export const api = {
    * Body (FormData):
    *   - t1w_file: File (new MRI scan)
    *   - explain: "true" | "false"
+   *   - job_id: optional, to follow the run with getProgress
    * Note: Backend fetches tabular data from S3 for this patient
    * Returns: Same structure as prediction object
    */
-  predictExistingPatient: async (patientId: string, file: File) => {
+  predictExistingPatient: async (patientId: string, file: File, jobId?: string) => {
     const formData = new FormData();
     formData.append('t1w_file', file);
     formData.append('explain', 'true');
+    if (jobId) formData.append('job_id', jobId);
 
     const response = await axios.post(`${BASE_URL}/patient/${patientId}/predict`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
 
     return response.data;
+  },
+
+  /**
+   * GET /progress/{job_id}
+   * Current step of a running analysis: queued, skull_strip, preprocess,
+   * predict, shap, gradcam, saving, done, error.
+   * Returns null if the backend doesn't know the job (yet) or can't be reached.
+   */
+  getProgress: async (jobId: string): Promise<{ step: string; seconds_in_step: number } | null> => {
+    try {
+      const response = await axios.get(`${BASE_URL}/progress/${jobId}`, { timeout: 5000 });
+      return response.data;
+    } catch {
+      return null;
+    }
   },
 
 };

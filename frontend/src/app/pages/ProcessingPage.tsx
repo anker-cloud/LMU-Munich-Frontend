@@ -7,6 +7,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { api } from '../api';
 import type { BackendResponse } from '../types';
 
+// Steps the backend reports at GET /progress/{job_id}, with the part of the
+// bar each one fills and the text shown. Skull-stripping takes most of a raw
+// scan's run (~50 s of ~80 s); an already stripped scan skips it.
+const STEPS: Record<string, { from: number; to: number; text: string }> = {
+  queued:      { from: 5,  to: 8,  text: 'Waiting for the analysis before this one to finish…' },
+  preprocess:  { from: 8,  to: 20, text: 'Preparing the scan…' },
+  skull_strip: { from: 20, to: 60, text: 'Removing the skull (HD-BET)…' },
+  predict:     { from: 60, to: 66, text: 'Predicting the diagnosis…' },
+  shap:        { from: 66, to: 82, text: 'Explaining the clinical values (SHAP)…' },
+  gradcam:     { from: 82, to: 94, text: 'Computing the heatmap (Grad-CAM)…' },
+  saving:      { from: 94, to: 98, text: 'Saving the result…' },
+  done:        { from: 98, to: 99, text: 'Finishing…' },
+};
+
+// ID for following one run at GET /progress/{job_id}. Not crypto.randomUUID():
+// that only exists on HTTPS pages, and the dashboard is served over HTTP.
+const newJobId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
 interface ProcessingPageProps {
   onComplete: (data: BackendResponse | null) => void;
   onBack?: () => void;
@@ -28,6 +46,11 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
   const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Current run's job ID and the step the backend last reported (null until
+  // it reports one, or if it doesn't support progress)
+  const jobIdRef = useRef('');
+  const runStartRef = useRef(0);
+  const [serverStep, setServerStep] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     SEX: "",
@@ -75,13 +98,17 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
     setError('');
     setIsLoading(true);
     setStep('analyzing');
+    setProgress(0);
+    setServerStep(null);
+    jobIdRef.current = newJobId();
+    runStartRef.current = Date.now();
 
     try {
       let result;
       if (patientId === 'NEW') {
         // Use register-and-predict endpoint for new patients
         console.log('Sending data:', formData);
-        result = await api.registerAndPredict(formData, fileToUse);
+        result = await api.registerAndPredict(formData, fileToUse, jobIdRef.current);
 
         // Ensure patient_info is included in result for dashboard display
         // Backend should return this, but we'll merge as fallback.
@@ -101,7 +128,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
       } else {
         // Use predict endpoint for existing patients — backend fetches stored tabular data
         console.log('Existing patient predict - patientId:', patientId);
-        result = await api.predictExistingPatient(patientId, fileToUse);
+        result = await api.predictExistingPatient(patientId, fileToUse, jobIdRef.current);
       }
       setAnalysisResult(result);
     } catch (e: any) {
@@ -116,14 +143,37 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
     }
   };
 
-  // Progress bar effect - eases towards 90% and waits for backend response.
-  // A raw scan takes ~1–1.5 min (skull-stripping ~50 s, SHAP ~25 s), so the
-  // bar slows down instead of sitting at 90% after a few seconds
-  // (≈50% after 13 s, ≈80% after 40 s, ≈89% after 80 s).
+  // Ask the backend which step the run is at, every 1.5 s while it runs
+  useEffect(() => {
+    if (step !== 'analyzing' || error || analysisResult) return;
+    let stopped = false;
+    const poll = async () => {
+      if (!jobIdRef.current) return;
+      const p = await api.getProgress(jobIdRef.current);
+      if (!stopped && p && STEPS[p.step]) setServerStep(p.step);
+    };
+    poll();
+    const timer = setInterval(poll, 1500);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [step, error, analysisResult]);
+
+  // Progress bar effect. With a step from the backend, the bar moves within
+  // that step's part of the bar (slowing down towards its end, never going
+  // back). Without one, it stays in the "Scan" part for the first 15 s (upload
+  // and checks); after that (a backend without progress) it eases towards 90%
+  // over the usual run time and waits for the response.
   useEffect(() => {
     if (step === 'analyzing' && !error && !analysisResult) {
+      const range = serverStep ? STEPS[serverStep] : null;
       const timer = setInterval(() => {
-        setProgress((prev) => Math.min(90, prev + Math.max(0.05, (90 - prev) * 0.03)));
+        setProgress((prev) => {
+          if (!range) {
+            const target = Date.now() - runStartRef.current < 15000 ? 8 : 90;
+            return prev >= target ? prev : prev + Math.max(0.05, (target - prev) * 0.03);
+          }
+          const p = Math.max(prev, range.from);
+          return p >= range.to ? p : p + Math.max(0.05, (range.to - p) * 0.05);
+        });
       }, 500);
       return () => clearInterval(timer);
     }
@@ -135,7 +185,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
     if (analysisResult) {
       setProgress(100);
     }
-  }, [step, error, analysisResult]);
+  }, [step, error, analysisResult, serverStep]);
 
   // Auto-start analysis when adding scan to existing patient
   useEffect(() => {
@@ -143,9 +193,12 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
       const runAnalysis = async () => {
         setError('');
         setIsLoading(true);
+        setServerStep(null);
+        jobIdRef.current = newJobId();
+        runStartRef.current = Date.now();
 
         try {
-          const result = await api.predictExistingPatient(patientId, file);
+          const result = await api.predictExistingPatient(patientId, file, jobIdRef.current);
           setAnalysisResult(result);
         } catch (e) {
           const error = e as Error;
@@ -431,7 +484,11 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
                     <CheckCircle2 className="w-6 h-6 text-green-500 animate-in zoom-in" />
                   )}
                   <span className="font-bold text-slate-700 text-lg">
-                    {!analysisResult ? "Analysing the scan: skull-stripping, prediction, explanations..." : "Analysis complete"}
+                    {analysisResult
+                      ? "Analysis complete"
+                      : serverStep
+                        ? STEPS[serverStep].text
+                        : "Uploading and checking the scan…"}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-slate-400 font-mono text-xs font-bold bg-slate-50 px-2.5 py-1 rounded-md border border-slate-100">
@@ -443,8 +500,10 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
             <div className="space-y-4">
               <Progress value={progress} className="h-3.5 bg-slate-100 transition-all duration-300" />
               <div className="flex justify-between items-start px-1 text-[10px] font-black uppercase tracking-widest transition-colors duration-500">
-                <span className={progress >= 0 ? 'text-blue-600' : 'text-slate-300'}>Ingestion</span>
-                <span className={progress > 35 ? 'text-blue-600' : 'text-slate-300'}>Feature Mapping</span>
+                <span className={progress >= 0 ? 'text-blue-600' : 'text-slate-300'}>Scan</span>
+                <span className={progress >= 20 ? 'text-blue-600' : 'text-slate-300'}>Skull-stripping</span>
+                <span className={progress >= 60 ? 'text-blue-600' : 'text-slate-300'}>Prediction</span>
+                <span className={progress >= 66 ? 'text-blue-600' : 'text-slate-300'}>Explanations</span>
                 <span className={analysisResult ? 'text-green-600 animate-pulse' : 'text-slate-300'}>Complete</span>
               </div>
             </div>
