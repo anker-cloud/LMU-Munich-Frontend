@@ -1,7 +1,14 @@
 import axios from 'axios';
+import type { Scans } from './scans';
 
 // Backend API base URL — set VITE_API_URL in .env to override
 const BASE_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? '/api' : 'http://35.159.51.22:8000');
+
+/** Each scan goes in the slot of its type; the backend selects the model from that. */
+const appendScans = (formData: FormData, scans: Scans) => {
+  if (scans.t1w) formData.append('t1w_file', scans.t1w);
+  if (scans.flair) formData.append('flair_file', scans.flair);
+};
 
 export const api = {
   /**
@@ -39,7 +46,7 @@ export const api = {
    * For NEW patients
    * Body (FormData):
    *   - tabular: JSON string with { SEX, AGE, EDUCATION, CDR, MMSE, APGEN1, APGEN2 }
-   *   - t1w_file: File (MRI scan)
+   *   - t1w_file and/or flair_file: File (MRI scan)
    *   - explain: "true" | "false"
    *   - job_id: optional, to follow the run with getProgress
    * Returns: Same structure as prediction object above
@@ -52,7 +59,7 @@ export const api = {
     MMSE: string;
     APGEN1: string;
     APGEN2: string;
-  }, file: File, jobId?: string) => {
+  }, scans: Scans, jobId?: string) => {
     const formData = new FormData();
 
     // Only include fields the user actually filled in.
@@ -74,7 +81,7 @@ export const api = {
     if (Object.keys(tabularData).length > 0) {
       formData.append('tabular', JSON.stringify(tabularData));
     }
-    formData.append('t1w_file', file);
+    appendScans(formData, scans);
     formData.append('explain', 'true');
     if (jobId) formData.append('job_id', jobId);
 
@@ -89,15 +96,15 @@ export const api = {
    * POST /patient/{patient_id}/predict
    * For EXISTING patients with new scan
    * Body (FormData):
-   *   - t1w_file: File (new MRI scan)
+   *   - t1w_file and/or flair_file: File (new MRI scan)
    *   - explain: "true" | "false"
    *   - job_id: optional, to follow the run with getProgress
    * Note: Backend fetches tabular data from S3 for this patient
    * Returns: Same structure as prediction object
    */
-  predictExistingPatient: async (patientId: string, file: File, jobId?: string) => {
+  predictExistingPatient: async (patientId: string, scans: Scans, jobId?: string) => {
     const formData = new FormData();
-    formData.append('t1w_file', file);
+    appendScans(formData, scans);
     formData.append('explain', 'true');
     if (jobId) formData.append('job_id', jobId);
 

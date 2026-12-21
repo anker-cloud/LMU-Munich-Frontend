@@ -4,7 +4,9 @@ import { Card, CardContent } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Progress } from "../components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { ScanList } from '../components/ScanList';
 import { api } from '../api';
+import { FLAIR_NOTICE, SCAN_LABELS, useScanFiles, type Scans, type ScanType } from '../scans';
 import type { BackendResponse } from '../types';
 
 // Steps the backend reports at GET /progress/{job_id}, with the part of the
@@ -29,22 +31,21 @@ interface ProcessingPageProps {
   onComplete: (data: BackendResponse | null) => void;
   onBack?: () => void;
   patientId: string;
-  file?: File;
+  scans?: Scans;
   isAddingScan?: boolean;
 }
 
-export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingScan }: ProcessingPageProps) {
-  // If adding scan to existing patient with file, start analyzing immediately
+export function ProcessingPage({ onComplete, onBack, patientId, scans: initialScans, isAddingScan }: ProcessingPageProps) {
+  // If adding scan to existing patient with scan(s), start analyzing immediately
   const [step, setStep] = useState<'form' | 'upload' | 'analyzing'>(
-    isAddingScan && file ? 'analyzing' : (patientId === 'NEW' ? 'form' : 'upload')
+    isAddingScan && initialScans ? 'analyzing' : (patientId === 'NEW' ? 'form' : 'upload')
   );
   const [progress, setProgress] = useState(0);
   const [analysisResult, setAnalysisResult] = useState<BackendResponse | null>(null);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState<File | undefined>(file);
+  const { items, addFiles, setType, remove, scans, error: fileError } = useScanFiles(initialScans);
   const [isDragging, setIsDragging] = useState(false);
-  const [fileError, setFileError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Current run's job ID and the step the backend last reported (null until
   // it reports one, or if it doesn't support progress)
@@ -82,16 +83,29 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
   // filled in with a value that violates its own range constraint.
   const isFormValid = Object.keys(fieldErrors).length === 0;
 
+  // T1w + FLAIR + clinical values would need LMU's combined model (all_mod),
+  // which can't be loaded with the files delivered so far. Stop it here with
+  // an explanation instead of letting the analysis fail. For an existing
+  // patient the clinical values are stored in the backend, so two scans at
+  // once are not offered there.
+  const bothScans = !!(scans?.t1w && scans?.flair);
+  const combinedModelError = !bothScans ? ''
+    : patientId !== 'NEW'
+      ? 'T1w and FLAIR together are not available for existing patients yet. Please remove one scan.'
+      : Object.values(formData).some(v => v !== '')
+        ? 'T1w and FLAIR together with clinical values is not available yet. Please go back and upload one scan, or leave all clinical values empty.'
+        : '';
+
   const getButtonDisabledReason = () => {
     if (isLoading) return 'Processing...';
     if (Object.keys(fieldErrors).length > 0) return 'Fix validation errors';
+    if (combinedModelError) return 'This combination is not available yet';
     return '';
   };
 
 
   const handleStartAnalysis = async () => {
-    const fileToUse = uploadedFile || file;
-    if (!fileToUse) return;
+    if (!scans || combinedModelError) return;
 
     if (patientId === 'NEW' && !isFormValid) return;
 
@@ -108,7 +122,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
       if (patientId === 'NEW') {
         // Use register-and-predict endpoint for new patients
         console.log('Sending data:', formData);
-        result = await api.registerAndPredict(formData, fileToUse, jobIdRef.current);
+        result = await api.registerAndPredict(formData, scans, jobIdRef.current);
 
         // Ensure patient_info is included in result for dashboard display
         // Backend should return this, but we'll merge as fallback.
@@ -128,7 +142,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
       } else {
         // Use predict endpoint for existing patients — backend fetches stored tabular data
         console.log('Existing patient predict - patientId:', patientId);
-        result = await api.predictExistingPatient(patientId, fileToUse, jobIdRef.current);
+        result = await api.predictExistingPatient(patientId, scans, jobIdRef.current);
       }
       setAnalysisResult(result);
     } catch (e: any) {
@@ -189,7 +203,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
 
   // Auto-start analysis when adding scan to existing patient
   useEffect(() => {
-    if (isAddingScan && file && step === 'analyzing' && !isLoading && !analysisResult) {
+    if (isAddingScan && initialScans && step === 'analyzing' && !isLoading && !analysisResult) {
       const runAnalysis = async () => {
         setError('');
         setIsLoading(true);
@@ -198,7 +212,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
         runStartRef.current = Date.now();
 
         try {
-          const result = await api.predictExistingPatient(patientId, file, jobIdRef.current);
+          const result = await api.predictExistingPatient(patientId, initialScans, jobIdRef.current);
           setAnalysisResult(result);
         } catch (e) {
           const error = e as Error;
@@ -211,19 +225,7 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
 
       runAnalysis();
     }
-  }, [isAddingScan, file, step, patientId, isLoading, analysisResult]);
-
-  const handleFileSelect = (selectedFile: File) => {
-    const fileName = selectedFile.name.toLowerCase();
-    const isValid = [".nii", ".nii.gz", ".zip"].some(ext => fileName.endsWith(ext));
-
-    if (isValid) {
-      setFileError('');
-      setUploadedFile(selectedFile);
-    } else {
-      setFileError('*Invalid format. Please upload NIfTI (.nii, .nii.gz) or .zip files only.');
-    }
-  };
+  }, [isAddingScan, initialScans, step, patientId, isLoading, analysisResult]);
 
   if (step === 'upload') {
     return (
@@ -251,38 +253,32 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
               onClick={() => fileInputRef.current?.click()}
               onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
               onDragLeave={() => setIsDragging(false)}
-              onDrop={(e) => { e.preventDefault(); setIsDragging(false); const f = e.dataTransfer.files?.[0]; if (f) handleFileSelect(f); }}
+              onDrop={(e) => { e.preventDefault(); setIsDragging(false); addFiles(e.dataTransfer.files); }}
               className={`w-full py-16 border-2 border-dashed rounded-3xl cursor-pointer transition-all flex flex-col items-center justify-center text-center ${
                 isDragging ? "border-blue-500 bg-blue-50" : "border-slate-200 bg-slate-50/50 hover:bg-slate-100"
               }`}
             >
               <UploadCloud className="w-12 h-12 mb-3 text-slate-400 mx-auto" />
               <p className="text-base font-bold text-slate-700">Click or drag to upload</p>
-              <p className="text-xs text-slate-400 uppercase tracking-widest mt-1">NIfTI or ZIP</p>
-              {uploadedFile && (
-                <div 
-                  title={uploadedFile.name}
-                  className="mt-4 text-sm font-bold text-blue-600 bg-blue-50/50 px-4 py-1.5 rounded-lg border border-blue-100 max-w-[90%] truncate"
-                >
-              ✓ {uploadedFile.name}
-            </div>
-          )}
+              <p className="text-xs text-slate-400 uppercase tracking-widest mt-1">T1w or FLAIR · NIfTI or ZIP</p>
               <input
                 type="file"
                 ref={fileInputRef}
                 className="hidden"
-                onChange={(e) => e.target.files?.[0] && handleFileSelect(e.target.files[0])}
+                onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
                 accept=".nii,.gz,.zip"
               />
             </div>
-            {fileError && <div className="text-red-600 text-xs font-bold mt-4 text-center">{fileError}</div>}
+            <div className="mt-4"><ScanList items={items} onTypeChange={setType} onRemove={remove} /></div>
+            {scans?.flair && FLAIR_NOTICE && <div className="text-amber-900 bg-amber-50 p-3 rounded-xl text-xs font-bold mt-4 border border-amber-300">{FLAIR_NOTICE}</div>}
+            {(fileError || combinedModelError) && <div className="text-red-600 text-xs font-bold mt-4 text-center">{fileError || combinedModelError}</div>}
             {error && <div className="text-red-500 bg-red-50 p-3 rounded-xl text-xs font-mono font-bold mt-4 border border-red-100">{error}</div>}
 
             <Button
               onClick={handleStartAnalysis}
-              disabled={!uploadedFile}
+              disabled={!scans || !!combinedModelError}
               className={`w-full mt-8 h-14 font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all ${
-                !uploadedFile
+                !scans || combinedModelError
                 ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                 : 'bg-blue-600 hover:bg-blue-700 text-white scale-100 active:scale-95'
               }`}
@@ -322,6 +318,14 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
+              {/* Scans being analysed, with the type the user confirmed */}
+              <div className="sm:col-span-2 flex flex-wrap gap-2">
+                {scans && (Object.keys(scans) as ScanType[]).map(type => (
+                  <span key={type} title={scans[type]?.name} className="max-w-full truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700">
+                    <span className="text-blue-600">{SCAN_LABELS[type]}</span> · {scans[type]?.name}
+                  </span>
+                ))}
+              </div>
               {/* INFO BANNER - Patient ID auto-generated */}
               <div className="sm:col-span-2 mb-2">
                 <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl">
@@ -432,20 +436,22 @@ export function ProcessingPage({ onComplete, onBack, patientId, file, isAddingSc
             </div>
 
             {error && <div className="text-red-500 bg-red-50 p-3 rounded-xl text-xs font-mono font-bold mt-6 border border-red-100">{error}</div>}
+            {scans?.flair && FLAIR_NOTICE && !combinedModelError && <div className="text-amber-900 bg-amber-50 p-3 rounded-xl text-xs font-bold mt-6 border border-amber-300">{FLAIR_NOTICE}</div>}
+            {combinedModelError && <div className="text-amber-900 bg-amber-50 p-3 rounded-xl text-xs font-bold mt-6 border border-amber-300">{combinedModelError}</div>}
 
             <div className="relative group">
               <Button
                 onClick={handleStartAnalysis}
-                disabled={isLoading || !isFormValid}
+                disabled={isLoading || !isFormValid || !!combinedModelError}
                 className={`w-full mt-10 h-14 font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all text-sm tracking-wide ${
-                  isLoading || !isFormValid
+                  isLoading || !isFormValid || combinedModelError
                   ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                   : 'bg-blue-600 hover:bg-blue-700 text-white scale-100 active:scale-95'
                 }`}
               >
                 {isLoading ? '⏳ Connecting Array Parameters…' : '→ Start Analysis Pipeline'}
               </Button>
-              {(isLoading || !isFormValid) && (
+              {(isLoading || !isFormValid || combinedModelError) && (
                 <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-slate-900 text-white text-xs font-bold rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-lg">
                   {getButtonDisabledReason()}
                   <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-slate-900"></div>

@@ -2,13 +2,12 @@ import { useState, useEffect, useRef } from 'react';
 import { Brain, FileUp, History, UploadCloud, ArrowRight } from 'lucide-react';
 import { Card, CardContent } from '../components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { ScanList } from '../components/ScanList';
 import { api } from '../api';
-
-// Allowed formats defined by the technical testing specification [cite: 9, 131]
-const ALLOWED_FORMATS = [".nii", ".nii.gz", ".zip"];
+import { useScanFiles, type Scans } from '../scans';
 
 interface IdentificationPageProps {
-  onProceed: (id: string, file?: File) => void;
+  onProceed: (id: string, scans?: Scans) => void;
   onRunNewScan?: (id: string) => void;
 }
 
@@ -18,7 +17,7 @@ export function IdentificationPage({ onProceed, onRunNewScan }: IdentificationPa
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [registryError, setRegistryError] = useState('');
-  const [uploadError, setUploadError] = useState('');
+  const { items, addFiles, setType, remove, scans, error: uploadError } = useScanFiles();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -29,18 +28,6 @@ export function IdentificationPage({ onProceed, onRunNewScan }: IdentificationPa
       .catch(() => setRegistryError("Could not connect to backend registry."))
       .finally(() => setIsLoading(false));
   }, []);
-
-  const validateAndProceed = (file: File) => {
-    const fileName = file.name.toLowerCase();
-    const isValid = ALLOWED_FORMATS.some(ext => fileName.endsWith(ext));
-
-    if (isValid) {
-      setUploadError('');
-      onProceed("NEW", file);
-    } else {
-      setUploadError(`*Invalid format. Please upload NIfTI (.nii, .nii.gz) or .zip files only.`);
-    }
-  };
 
   const handleExistingPatientClick = () => {
     if (selectedId) {
@@ -83,17 +70,30 @@ export function IdentificationPage({ onProceed, onRunNewScan }: IdentificationPa
                 onClick={() => fileInputRef.current?.click()}
                 onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
                 onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => { e.preventDefault(); setIsDragging(false); const f = e.dataTransfer.files?.[0]; if (f) validateAndProceed(f); }}
+                onDrop={(e) => { e.preventDefault(); setIsDragging(false); addFiles(e.dataTransfer.files); }}
                 className={`w-full py-8 border-2 border-dashed rounded-2xl cursor-pointer transition-all ${
                   isDragging ? "border-blue-500 bg-blue-50/50" : "border-slate-300 bg-slate-50/50 hover:bg-slate-100"
                 }`}
               >
                 <UploadCloud className="w-8 h-8 mb-1 mx-auto text-slate-400" />
                 <p className="text-xs font-bold text-slate-700">Click or drag to upload</p>
-                <p className="text-[9px] text-slate-500 uppercase tracking-widest mt-0.5 font-bold">NIfTI or ZIP</p>
-                <input type="file" ref={fileInputRef} className="hidden" onChange={(e) => e.target.files?.[0] && validateAndProceed(e.target.files[0])} accept=".nii,.gz,.zip" />
+                <p className="text-[9px] text-slate-500 uppercase tracking-widest mt-0.5 font-bold">T1w and/or FLAIR · NIfTI or ZIP</p>
+                <input type="file" multiple ref={fileInputRef} className="hidden" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} accept=".nii,.gz,.zip" />
               </div>
+              <ScanList items={items} onTypeChange={setType} onRemove={remove} />
               {uploadError && <div className="text-red-600 text-[10px] font-bold w-full text-center">{uploadError}</div>}
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => scans && onProceed("NEW", scans)}
+                  disabled={!scans}
+                  className={`w-full h-11 font-bold rounded-xl flex items-center justify-center gap-2 transition-all outline-none text-xs ${
+                    scans ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-md cursor-pointer' : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  Continue <ArrowRight className="w-3.5 h-3.5 ml-0.5" />
+                </button>
+              )}
             </CardContent>
           </Card>
 

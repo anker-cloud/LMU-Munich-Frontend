@@ -7,6 +7,7 @@ import { ShapValues } from './components/ShapValues';
 import { AlternativeDiagnoses } from './components/AlternativeDiagnoses';
 import { IdentificationPage } from './pages/IdentificationPage';
 import { ProcessingPage } from './pages/ProcessingPage';
+import { FLAIR_NOTICE, type Scans } from './scans';
 import { api } from './api';
 
 export default function App() {
@@ -80,10 +81,10 @@ export default function App() {
     return undefined;
   }
 
-  const handleProceed = async (id: string, file?: File) => {
-    if (file) {
-      // New patient with file - go to processing to enter clinical data
-      setSessionData({ id, file });
+  const handleProceed = async (id: string, scans?: Scans) => {
+    if (scans) {
+      // New patient with scan(s) - go to processing to enter clinical data
+      setSessionData({ id, scans });
       setIsProcessing(true);
     } else {
       // Existing patient - fetch their record (includes prediction if available)
@@ -300,7 +301,7 @@ export default function App() {
     return (
       <ProcessingPage
         patientId={sessionData.id}
-        file={sessionData.file}
+        scans={sessionData.scans}
         isAddingScan={sessionData.isAddingScan}
         onComplete={handleAnalysisComplete}
         onBack={handleReset}
@@ -363,7 +364,10 @@ export default function App() {
   // Extract Machine Learning Architecture Elements cleanly
   const primaryDiag = extractPrimitive(dataToDisplay, "prediction") || extractPrimitive(dataToDisplay, "diagnosis") || "";
   const modelEngineUsed = extractPrimitive(dataToDisplay, "model_used") || extractPrimitive(dataToDisplay, "model used") || "TAB T1w";
-  const modelNote = extractPrimitive(dataToDisplay, "model_note") || undefined;
+  const modelNote = [
+    extractPrimitive(dataToDisplay, "model_note"),
+    /flair/i.test(String(modelEngineUsed)) && FLAIR_NOTICE,
+  ].filter(Boolean).join(' ') || undefined;
   const adStage = extractPrimitive(dataToDisplay, "ad_stage") || undefined;
 
   const probabilitiesMap = extractObject(dataToDisplay, "probabilities");
