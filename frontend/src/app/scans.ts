@@ -8,10 +8,6 @@ export interface ScanItem { file: File; type: ScanType | '' }
 
 export const SCAN_LABELS: Record<ScanType, string> = { t1w: 'T1w', flair: 'FLAIR' };
 
-// Shown with every FLAIR result until the FLAIR models have been compared with
-// LMU's results on real FLAIR scans. Set to '' once that is done.
-export const FLAIR_NOTICE = 'FLAIR results have not been validated yet. Please do not rely on them for a diagnosis.';
-
 const ALLOWED_FORMATS = ['.nii', '.nii.gz', '.zip'];
 
 /**

@@ -7,7 +7,7 @@ import { ShapValues } from './components/ShapValues';
 import { AlternativeDiagnoses } from './components/AlternativeDiagnoses';
 import { IdentificationPage } from './pages/IdentificationPage';
 import { ProcessingPage } from './pages/ProcessingPage';
-import { FLAIR_NOTICE, type Scans } from './scans';
+import type { Scans } from './scans';
 import { api } from './api';
 
 export default function App() {
@@ -364,10 +364,7 @@ export default function App() {
   // Extract Machine Learning Architecture Elements cleanly
   const primaryDiag = extractPrimitive(dataToDisplay, "prediction") || extractPrimitive(dataToDisplay, "diagnosis") || "";
   const modelEngineUsed = extractPrimitive(dataToDisplay, "model_used") || extractPrimitive(dataToDisplay, "model used") || "TAB T1w";
-  const modelNote = [
-    extractPrimitive(dataToDisplay, "model_note"),
-    /flair/i.test(String(modelEngineUsed)) && FLAIR_NOTICE,
-  ].filter(Boolean).join(' ') || undefined;
+  const modelNote = extractPrimitive(dataToDisplay, "model_note") || undefined;
   const adStage = extractPrimitive(dataToDisplay, "ad_stage") || undefined;
 
   const probabilitiesMap = extractObject(dataToDisplay, "probabilities");

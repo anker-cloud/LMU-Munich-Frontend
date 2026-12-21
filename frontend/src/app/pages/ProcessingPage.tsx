@@ -6,7 +6,7 @@ import { Progress } from "../components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { ScanList } from '../components/ScanList';
 import { api } from '../api';
-import { FLAIR_NOTICE, SCAN_LABELS, useScanFiles, type Scans, type ScanType } from '../scans';
+import { SCAN_LABELS, useScanFiles, type Scans, type ScanType } from '../scans';
 import type { BackendResponse } from '../types';
 
 // Steps the backend reports at GET /progress/{job_id}, with the part of the
@@ -83,29 +83,15 @@ export function ProcessingPage({ onComplete, onBack, patientId, scans: initialSc
   // filled in with a value that violates its own range constraint.
   const isFormValid = Object.keys(fieldErrors).length === 0;
 
-  // T1w + FLAIR + clinical values would need LMU's combined model (all_mod),
-  // which can't be loaded with the files delivered so far. Stop it here with
-  // an explanation instead of letting the analysis fail. For an existing
-  // patient the clinical values are stored in the backend, so two scans at
-  // once are not offered there.
-  const bothScans = !!(scans?.t1w && scans?.flair);
-  const combinedModelError = !bothScans ? ''
-    : patientId !== 'NEW'
-      ? 'T1w and FLAIR together are not available for existing patients yet. Please remove one scan.'
-      : Object.values(formData).some(v => v !== '')
-        ? 'T1w and FLAIR together with clinical values is not available yet. Please go back and upload one scan, or leave all clinical values empty.'
-        : '';
-
   const getButtonDisabledReason = () => {
     if (isLoading) return 'Processing...';
     if (Object.keys(fieldErrors).length > 0) return 'Fix validation errors';
-    if (combinedModelError) return 'This combination is not available yet';
     return '';
   };
 
 
   const handleStartAnalysis = async () => {
-    if (!scans || combinedModelError) return;
+    if (!scans) return;
 
     if (patientId === 'NEW' && !isFormValid) return;
 
@@ -260,9 +246,10 @@ export function ProcessingPage({ onComplete, onBack, patientId, scans: initialSc
             >
               <UploadCloud className="w-12 h-12 mb-3 text-slate-400 mx-auto" />
               <p className="text-base font-bold text-slate-700">Click or drag to upload</p>
-              <p className="text-xs text-slate-400 uppercase tracking-widest mt-1">T1w or FLAIR · NIfTI or ZIP</p>
+              <p className="text-xs text-slate-400 uppercase tracking-widest mt-1">T1w and/or FLAIR · NIfTI or ZIP</p>
               <input
                 type="file"
+                multiple
                 ref={fileInputRef}
                 className="hidden"
                 onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
@@ -270,15 +257,14 @@ export function ProcessingPage({ onComplete, onBack, patientId, scans: initialSc
               />
             </div>
             <div className="mt-4"><ScanList items={items} onTypeChange={setType} onRemove={remove} /></div>
-            {scans?.flair && FLAIR_NOTICE && <div className="text-amber-900 bg-amber-50 p-3 rounded-xl text-xs font-bold mt-4 border border-amber-300">{FLAIR_NOTICE}</div>}
-            {(fileError || combinedModelError) && <div className="text-red-600 text-xs font-bold mt-4 text-center">{fileError || combinedModelError}</div>}
+            {fileError && <div className="text-red-600 text-xs font-bold mt-4 text-center">{fileError}</div>}
             {error && <div className="text-red-500 bg-red-50 p-3 rounded-xl text-xs font-mono font-bold mt-4 border border-red-100">{error}</div>}
 
             <Button
               onClick={handleStartAnalysis}
-              disabled={!scans || !!combinedModelError}
+              disabled={!scans}
               className={`w-full mt-8 h-14 font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all ${
-                !scans || combinedModelError
+                !scans
                 ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                 : 'bg-blue-600 hover:bg-blue-700 text-white scale-100 active:scale-95'
               }`}
@@ -436,22 +422,20 @@ export function ProcessingPage({ onComplete, onBack, patientId, scans: initialSc
             </div>
 
             {error && <div className="text-red-500 bg-red-50 p-3 rounded-xl text-xs font-mono font-bold mt-6 border border-red-100">{error}</div>}
-            {scans?.flair && FLAIR_NOTICE && !combinedModelError && <div className="text-amber-900 bg-amber-50 p-3 rounded-xl text-xs font-bold mt-6 border border-amber-300">{FLAIR_NOTICE}</div>}
-            {combinedModelError && <div className="text-amber-900 bg-amber-50 p-3 rounded-xl text-xs font-bold mt-6 border border-amber-300">{combinedModelError}</div>}
 
             <div className="relative group">
               <Button
                 onClick={handleStartAnalysis}
-                disabled={isLoading || !isFormValid || !!combinedModelError}
+                disabled={isLoading || !isFormValid}
                 className={`w-full mt-10 h-14 font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all text-sm tracking-wide ${
-                  isLoading || !isFormValid || combinedModelError
+                  isLoading || !isFormValid
                   ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
                   : 'bg-blue-600 hover:bg-blue-700 text-white scale-100 active:scale-95'
                 }`}
               >
                 {isLoading ? '⏳ Connecting Array Parameters…' : '→ Start Analysis Pipeline'}
               </Button>
-              {(isLoading || !isFormValid || combinedModelError) && (
+              {(isLoading || !isFormValid) && (
                 <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 bg-slate-900 text-white text-xs font-bold rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none whitespace-nowrap shadow-lg">
                   {getButtonDisabledReason()}
                   <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-slate-900"></div>
